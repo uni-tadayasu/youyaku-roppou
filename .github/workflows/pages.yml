@@ -1,0 +1,30 @@
+name: Validate 要約六法
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check content and application logic
+        run: npm test
+      - name: Rebuild educational pages
+        run: npm run build
+      - name: Check metadata, links and performance budget
+        run: node scripts/check-build.mjs
+      - name: Check committed Pages files match their source
+        run: npm run check:pages
+# GitHub's existing "pages build and deployment" workflow publishes main/root.
+# Commit the output of `npm run prepare:pages` alongside source changes.
