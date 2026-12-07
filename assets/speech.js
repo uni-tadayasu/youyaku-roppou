@@ -1,4 +1,4 @@
-import {splitSpeech} from './core.js?v=7f48d550c182';
+import {splitSpeech} from './core.js?v=b660e29294f8';
 
 /** Sentence queue: cancellation tokens prevent late browser events advancing a new queue. */
 export class ReaderSpeech {
@@ -8,12 +8,12 @@ export class ReaderSpeech {
  }
  get supported(){return Boolean(this.synth&&this.Utterance);}
  get voices(){return this.supported?this.synth.getVoices().filter(v=>/^ja(?:-|_)?/i.test(v.lang)):[];}
- snapshot(){return {status:this.status,index:this.index,total:this.queue.length,kind:this.kind,block:this.queue[this.index]?.block,sleepDeadline:this.sleepDeadline};}
+ snapshot(){return {status:this.status,index:this.index,total:this.queue.length,kind:this.kind,block:this.queue[this.index]?.block,target:this.queue[this.index]?.target,sleepDeadline:this.sleepDeadline};}
  capture(){return {queue:this.queue.map(x=>({...x})),index:this.index,kind:this.kind,status:this.status};}
  restore(saved){this.stop();this.queue=saved.queue.map(x=>({...x}));this.index=saved.index;this.kind=saved.kind;this.status=saved.status==='ended'?'ended':'paused';this.emit();}
  emit(){this.onChange(this.snapshot());}
  load(blocks,kind='lesson') {
-  this.stop();this.kind=kind;this.queue=blocks.flatMap(b=>splitSpeech(b.text).map(text=>({text,block:b.block})));this.index=0;this.emit();
+  this.stop();this.kind=kind;this.queue=blocks.flatMap(b=>splitSpeech(b.text).map(text=>({...b,text})));this.index=0;this.emit();
  }
  play() {
   if(!this.supported){this.onError('このブラウザは読み上げに対応していません。本文で学習できます。');return;}

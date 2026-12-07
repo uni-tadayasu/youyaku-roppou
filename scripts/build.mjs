@@ -17,11 +17,11 @@ for(const law of laws){for(const t of law.terms){const old=glossaryMap.get(t.ter
 for(const t of common)if(!glossaryMap.has(t.term))glossaryMap.set(t.term,{...t,laws:[]});
 const glossary=[...glossaryMap.values()].sort((a,b)=>a.reading.localeCompare(b.reading,'ja')||a.term.localeCompare(b.term,'ja'));
 const catalog={version:1,reviewedAt:'2026-12-06',lessonCount:laws.reduce((n,l)=>n+l.lessons.length,0),termCount:glossary.length,laws:laws.map(l=>({id:l.id,name:l.name,subtitle:l.subtitle,intro:l.intro,sourceUrl:l.sourceUrl,sources:l.sources,reviewedAt:l.reviewedAt,lessons:l.lessons.map(t=>({id:t.id,title:t.title,category:t.category,article:t.article,takeaway:t.takeaway,minutes:studyMinutes(t),terms:t.terms}))}))};
-const sources=await Promise.all(['core.js','render.js','speech.js','app.js','styles.css'].map(f=>fs.readFile(path.join(root,f),'utf8')));
+const sources=await Promise.all(['core.js','render.js','speech.js','reading-follow.js','app.js','styles.css'].map(f=>fs.readFile(path.join(root,f),'utf8')));
 const version=createHash('sha256').update(sources.join('')).update(JSON.stringify(laws)).update(JSON.stringify(common)).digest('hex').slice(0,12);
 await fs.rm(dist,{recursive:true,force:true});await fs.mkdir(path.join(dist,'data'),{recursive:true});await fs.mkdir(path.join(dist,'assets'),{recursive:true});
 for(const name of await fs.readdir(path.join(root,'assets'))){if(/\.(?:svg|png|jpe?g|ico|webp|avif|woff2)$/i.test(name))await fs.copyFile(path.join(root,'assets',name),path.join(dist,'assets',name));}
-for(const [i,name] of ['core.js','render.js','speech.js','app.js','styles.css'].entries()){
+for(const [i,name] of ['core.js','render.js','speech.js','reading-follow.js','app.js','styles.css'].entries()){
  let body=sources[i];
  if(name.endsWith('.js'))body=body.replace(/from '(\.\/[^']+\.js)'/g,`from '$1?v=${version}'`);
  else body=body.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\s*([{}:;,])\s*/g,'$1').replace(/\s+/g,' ');
@@ -55,7 +55,7 @@ await fs.writeFile(path.join(dist,'manifest.webmanifest'),JSON.stringify({id:BAS
 await fs.writeFile(path.join(dist,'robots.txt'),`User-agent: *\nAllow: /\nSitemap: ${ORIGIN}${BASE}sitemap.xml\n`);
 await fs.writeFile(path.join(dist,'sitemap.xml'),`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.filter(u=>!u.includes('/review/')).map(url=>`<url><loc>${ORIGIN}${url}</loc><lastmod>2026-12-06</lastmod></url>`).join('')}</urlset>`);
 await fs.writeFile(path.join(dist,'.nojekyll'),'');
-const precache=[BASE,`${BASE}data/catalog.json`,`${BASE}assets/styles.css?v=${version}`,...['app','core','render','speech'].map(n=>`${BASE}assets/${n}.js?v=${version}`),`${BASE}assets/mark.svg`,`${BASE}assets/icon-192.png`,`${BASE}assets/icon-512.png`,`${BASE}manifest.webmanifest`];
+const precache=[BASE,`${BASE}data/catalog.json`,`${BASE}assets/styles.css?v=${version}`,...['app','core','render','speech','reading-follow'].map(n=>`${BASE}assets/${n}.js?v=${version}`),`${BASE}assets/mark.svg`,`${BASE}assets/icon-192.png`,`${BASE}assets/icon-512.png`,`${BASE}manifest.webmanifest`];
 await fs.writeFile(path.join(dist,'sw.js'),`const CACHE='youyaku-roppou-${version}';const BASE=${JSON.stringify(BASE)};const CORE=${JSON.stringify(precache)};
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('youyaku-roppou-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
