@@ -1,4 +1,4 @@
-import {splitSpeech} from './core.js?v=b660e29294f8';
+import {splitSpeech} from './core.js?v=3c32628956cf';
 
 /** Sentence queue: cancellation tokens prevent late browser events advancing a new queue. */
 export class ReaderSpeech {
