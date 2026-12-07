@@ -1,0 +1,57 @@
+name: Generate narration assets
+on:
+  push:
+    branches: ['audio/**']
+    paths:
+      - 'content/*.json'
+      - 'core.js'
+      - 'scripts/audio-plan.mjs'
+      - 'scripts/load-content.mjs'
+      - 'scripts/generate-audio.py'
+      - 'scripts/audio-requirements.txt'
+      - '.github/workflows/narration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: narration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  generate:
+    # Narration is prepared on a working branch and reviewed before main.
+    if: startsWith(github.ref, 'refs/heads/audio/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/audio-requirements.txt
+      - name: Install the narration tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install --only-binary=:all: -r scripts/audio-requirements.txt
+      - name: Generate independent Japanese audio files
+        run: |
+          node scripts/audio-plan.mjs --output "$RUNNER_TEMP/roppou-audio/plan.json"
+          python scripts/generate-audio.py --plan "$RUNNER_TEMP/roppou-audio/plan.json" --work-dir "$RUNNER_TEMP/roppou-audio" --workers 4
+          cat "$RUNNER_TEMP/roppou-audio/report.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit narration to this working branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add assets/audio/*.m4a content/audio/manifest.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'build: generate Japanese media narration'
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
