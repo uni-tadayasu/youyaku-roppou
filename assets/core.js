@@ -48,6 +48,39 @@ export function splitSpeech(text, max=85) {
   }
   return segments;
 }
+export function readingParts(text, block, matcher=null, max=48) {
+  const input=String(text??''),limit=Math.max(1,Number.isFinite(max)?Math.floor(max):48);
+  let ranges=[];
+  if(matcher?.re){
+    matcher.re.lastIndex=0;
+    try{ranges=[...input.matchAll(matcher.re)].map(m=>[m.index,m.index+m[0].length]);}
+    finally{matcher.re.lastIndex=0;}
+  }
+  const parts=[];
+  for(let start=0;start<input.length;){
+    const cap=Math.min(start+limit,input.length),slice=input.slice(start,cap);
+    const sentence=slice.search(/[。！？!?\n]/u);
+    let end=sentence<0?cap:start+sentence+1;
+    if(sentence<0&&cap<input.length){
+      const comma=Math.max(slice.lastIndexOf('、'),slice.lastIndexOf('，'),slice.lastIndexOf(' '),slice.lastIndexOf('\t'));
+      if(comma>=limit/2)end=start+comma+1;
+    }
+    const term=ranges.find(([from,to])=>from<end&&end<to);
+    if(term)end=term[0]>start?term[0]:term[1];
+    if(end<input.length&&/[\uDC00-\uDFFF]/u.test(input[end])&&/[\uD800-\uDBFF]/u.test(input[end-1]))end++;
+    parts.push({block,target:`${block}-${parts.length}`,text:input.slice(start,end)});
+    start=end;
+  }
+  return parts;
+}
+export function lessonReadingParts(lesson, mode='full', matcher=null) {
+  const headings={takeaway:'ひとことで言うと。',summary:'もう少し、くわしく。',example:'たとえば、こんな場面。',remember:'覚えるなら、この一文。'};
+  const parts=readingParts(lesson.title,'title',matcher);
+  for(const block of mode==='short'?['takeaway']:['takeaway','summary','example','remember']){
+    parts.push({block,target:`${block}-heading`,text:headings[block]},...readingParts(lesson[block],block,matcher));
+  }
+  return parts;
+}
 export function makeMatcher(terms) {
   const lookup=new Map();
   for (const t of terms) for (const word of [t.term,...(t.aliases||[])]) if(word && !lookup.has(word)) lookup.set(word,t);

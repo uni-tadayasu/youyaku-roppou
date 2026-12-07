@@ -1,6 +1,7 @@
-import {esc,icon,emptyProgress,sanitizeProgress,dayKey,pronounce} from './core.js?v=7f48d550c182';
-import {header,renderHome,renderReader,renderQuiz,renderDictionary,dictionaryResults,renderReview,renderAbout,lessonUrl} from './render.js?v=7f48d550c182';
-import {ReaderSpeech} from './speech.js?v=7f48d550c182';
+import {esc,icon,emptyProgress,sanitizeProgress,dayKey,pronounce,makeMatcher,readingParts,lessonReadingParts} from './core.js?v=b660e29294f8';
+import {header,renderHome,renderReader,renderQuiz,renderDictionary,dictionaryResults,renderReview,renderAbout,renderSpeechText,lessonUrl} from './render.js?v=b660e29294f8';
+import {ReaderSpeech} from './speech.js?v=b660e29294f8';
+import {createReadingFollower} from './reading-follow.js?v=b660e29294f8';
 
 const BASE=new URL('../',import.meta.url).pathname;
 const STORAGE='youyaku-roppou:v1';
@@ -10,11 +11,12 @@ let dictionaryLimit=60,reviewTab='bookmarks',activeView='home',speechLabel='',se
 const lawCache=new Map(),dataCache=new Map();
 const $=(s,root=document)=>root.querySelector(s);
 const $$=(s,root=document)=>[...root.querySelectorAll(s)];
+const readingFollow=createReadingFollower();
 
 function toast(message){const el=$('#toast');el.textContent=message;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.hidden=true;},5200);}
 function storageWarning(){if(storageFailed)return;storageFailed=true;const div=document.createElement('div');div.className='storage-warning';div.setAttribute('role','status');div.textContent='この環境では学習記録を保存できません。学習は続けられます。マイノートから記録を保存してください。';$('#header-root').after(div);}
 function save(){try{localStorage.setItem(STORAGE,JSON.stringify(progress));}catch{storageWarning();}}
-function applyAppearance(){document.body.dataset.theme=progress.settings.theme;document.documentElement.style.setProperty('--reading-scale',progress.settings.font);}
+function applyAppearance(){document.body.dataset.theme=progress.settings.theme;document.documentElement.style.setProperty('--reading-scale',progress.settings.font);readingFollow.refresh();}
 function touchDay(){const today=dayKey();if(!progress.days.includes(today))progress.days.push(today);}
 async function getData(file){if(dataCache.has(file))return dataCache.get(file);const p=fetch(`${BASE}data/${file}`).then(r=>{if(!r.ok)throw new Error(`HTTP ${r.status}`);return r.json();}).catch(e=>{dataCache.delete(file);throw e;});dataCache.set(file,p);return p;}
 async function getGlossary(){if(!glossary)glossary=await getData('glossary.json');return glossary;}
@@ -44,7 +46,7 @@ const speech=new ReaderSpeech({
 function updatePlayer(state){
  const player=$('#player');if(!player)return;
  for(const b of $$('[data-action="aux-toggle"]')){b.disabled=state.status==='idle'||state.kind!=='term';b.innerHTML=`${icon(state.status==='playing'?'pause':'play')}${state.status==='playing'?'一時停止':'再開'}`;}
- if(!state.total||state.status==='idle'){player.hidden=true;document.body.classList.remove('has-player');$$('.is-speaking').forEach(x=>x.classList.remove('is-speaking'));return;}
+ if(!state.total||state.status==='idle'){player.hidden=true;document.body.classList.remove('has-player');$$('.is-speaking').forEach(x=>x.classList.remove('is-speaking'));readingFollow.update(state);return;}
  player.hidden=false;document.body.classList.add('has-player');
  $('#player-title').textContent=speechLabel||'音声読み上げ';
  $('#player-kind').textContent=state.kind==='term'?'ことばを聴く':`${current?.law.name||'要約六法'} · ${progress.settings.mode==='short'?'ひとことで言うと':'解説も聴く'}`;
@@ -55,15 +57,14 @@ function updatePlayer(state){
  $('#player-loop').setAttribute('aria-pressed',String(progress.settings.loop));$('#player-loop').classList.toggle('active',progress.settings.loop);
  $('#player-continuous').checked=progress.settings.continuous;
  $$('[data-speech-block]').forEach(el=>el.classList.toggle('is-speaking',state.kind==='lesson'&&state.status==='playing'&&el.dataset.speechBlock===state.block));
+ readingFollow.update(state);
 }
 function spokenText(text){
  return pronounce(text);
 }
 function lessonBlocks(){
- if(!current)return[];const l=current.lesson;
- const blocks=[{block:'takeaway',text:`${l.title}。ひとことで言うと。${l.takeaway}`}];
- if(progress.settings.mode==='full')blocks.push({block:'summary',text:`もう少し、くわしく。${l.summary}`},{block:'example',text:`たとえば。${l.example}`},{block:'remember',text:`覚えるなら、この一文。${l.remember}`});
- return blocks.map(b=>({...b,text:spokenText(b.text)}));
+ if(!current)return[];
+ return lessonReadingParts(current.lesson,progress.settings.mode,makeMatcher(glossary)).map(b=>({...b,text:spokenText(b.text)}));
 }
 function startLesson(){if(!current)return;speechLabel=current.lesson.title;speech.configure(progress.settings);speech.load(lessonBlocks(),'lesson');speech.play();}
 function updateCompletion(){if(!current)return;const btn=$('[data-action=complete]');if(!btn)return;const done=progress.completed.includes(current.lesson.id);btn.setAttribute('aria-pressed',String(done));btn.className=`button ${done?'secondary':'primary'}`;btn.innerHTML=`${icon('check')}${done?'学習済み':'学習済みにする'}`;const link=$(`.contents-category a[aria-current] .chapter-status`);if(link){link.classList.toggle('is-done',done);link.innerHTML=done?icon('check'):'<i></i>';}}
@@ -109,21 +110,22 @@ function renderTerm(t){
  const saved=progress.words.includes(t.term);
  const sources=[...new Set((t.laws||[]).map(id=>catalog.laws.find(l=>l.id===id)).filter(Boolean))];
  const contextLabel=t.contexts&&t.activeLaw?catalog.laws.find(l=>l.id===t.activeLaw)?.name:'';
- $('#word-content').innerHTML=`<span class="term-reading">${esc(t.reading||'')}</span><h2 id="word-title">${esc(t.term)}</h2>${contextLabel?`<p class="context-label">${esc(contextLabel)}での意味</p>`:''}<p class="word-definition">${esc(t.definition)}</p>${t.example?`<div class="word-example"><span>たとえば</span>${esc(t.example)}</div>`:''}${t.contexts?`<div class="term-contexts">${Object.entries(t.contexts).filter(([id])=>id!==t.activeLaw).map(([id,c])=>`<details><summary>${esc(catalog.laws.find(l=>l.id===id)?.name||id)}での意味</summary><p>${esc(c.definition)}</p></details>`).join('')}</div>`:''}<div class="word-dialog-actions"><button class="button primary" data-action="speak-word">${icon('volume')}意味を聴く</button><button class="button secondary" data-action="save-current-word" aria-pressed="${saved}">${icon('bookmark')}${saved?'単語帳に保存済み':'単語帳に保存'}</button></div><div class="aux-audio-controls"><button class="text-link" data-action="aux-toggle" disabled>再開</button><button class="text-link" data-action="aux-stop">音声を止める</button></div><p class="word-dialog-source">${sources.length?`関連する法律：${sources.map(l=>`<a href="${esc(l.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(l.name)}</a>`).join(' ')}。`:'学習を助ける一般的なことばの説明です。'}文脈により意味や適用は変わります。</p>`;
+ $('#word-content').innerHTML=`<span class="term-reading">${esc(t.reading||'')}</span><h2 id="word-title" data-speech-target="word-title">${esc(t.term)}</h2>${contextLabel?`<p class="context-label">${esc(contextLabel)}での意味</p>`:''}<p class="word-definition">${renderSpeechText(t.definition,'word-definition')}</p>${t.example?`<div class="word-example"><span data-speech-target="word-example-heading">たとえば</span>${renderSpeechText(t.example,'word-example')}</div>`:''}${t.contexts?`<div class="term-contexts">${Object.entries(t.contexts).filter(([id])=>id!==t.activeLaw).map(([id,c])=>`<details><summary>${esc(catalog.laws.find(l=>l.id===id)?.name||id)}での意味</summary><p>${esc(c.definition)}</p></details>`).join('')}</div>`:''}<div class="word-dialog-actions"><button class="button primary" data-action="speak-word">${icon('volume')}意味を聴く</button><button class="button secondary" data-action="save-current-word" aria-pressed="${saved}">${icon('bookmark')}${saved?'単語帳に保存済み':'単語帳に保存'}</button></div><div class="aux-audio-controls"><button class="text-link" data-action="aux-toggle" disabled>再開</button><button class="text-link" data-action="aux-stop">音声を止める</button></div><p class="word-dialog-source">${sources.length?`関連する法律：${sources.map(l=>`<a href="${esc(l.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(l.name)}</a>`).join(' ')}。`:'学習を助ける一般的なことばの説明です。'}文脈により意味や適用は変わります。</p>`;
+ readingFollow.refresh();
 }
 async function openWord(term,origin){
- try{const openingRoute=routeToken;const terms=await getGlossary();if(openingRoute!==routeToken)return;const entry=terms.find(t=>t.term===term||t.aliases?.includes(term));if(!entry){toast('このことばの解説が見つかりませんでした。用語辞典から検索してください。');return;}const activeLaw=current?.law.id||(route().filter!=='all'?route().filter:null)||entry.laws?.[0];word={...entry,...(entry.contexts?.[activeLaw]||{}),activeLaw};rememberAudio();wordOrigin=origin||document.activeElement;renderTerm(word);$('#word-dialog').showModal();}
+ try{const openingRoute=routeToken;const terms=await getGlossary();if(openingRoute!==routeToken)return;const entry=terms.find(t=>t.term===term||t.aliases?.includes(term));if(!entry){toast('このことばの解説が見つかりませんでした。用語辞典から検索してください。');return;}const activeLaw=current?.law.id||(route().filter!=='all'?route().filter:null)||entry.laws?.[0];word={...entry,...(entry.contexts?.[activeLaw]||{}),activeLaw};rememberAudio();wordOrigin=origin||document.activeElement;renderTerm(word);$('#word-dialog').showModal();readingFollow.refresh();}
  catch{toast('用語の読み込みに失敗しました。通信を確認してください。');}
 }
 function toggleWord(term){const idx=progress.words.indexOf(term);idx<0?progress.words.push(term):progress.words.splice(idx,1);save();toast(idx<0?'単語帳に保存しました。':'単語帳から外しました。');if(word&&$('#word-dialog').open)renderTerm(word);$$('[data-action="save-word"]').filter(x=>x.dataset.word===term).forEach(btn=>{const saved=progress.words.includes(term);btn.setAttribute('aria-pressed',String(saved));btn.classList.toggle('active',saved);});if(activeView==='review'&&reviewTab==='words')main.innerHTML=renderReview(catalog,progress,glossary,BASE,reviewTab);}
 function openSettings(){
  const s=progress.settings,voices=speech.voices;
  $('#settings-content').innerHTML=`<h2 id="settings-title">自分のペースで。</h2><div class="setting-row"><label for="settings-rate">読み上げ速度</label><select id="settings-rate" class="setting-select">${[0.5,0.75,1,1.25,1.5,1.75,2].map(v=>`<option value="${v}" ${s.rate===v?'selected':''}>${v}倍${v===1?'（標準）':''}</option>`).join('')}</select></div><div class="setting-row"><label for="settings-voice">日本語の声<small>${voices.length?`${voices.length}種類の音声`:'端末の標準音声を使用'}</small></label><select id="settings-voice" class="setting-select"><option value="">自動で選ぶ</option>${voices.map(v=>`<option value="${esc(v.voiceURI)}" ${v.voiceURI===s.voice?'selected':''}>${esc(v.name)}</option>`).join('')}</select></div><div class="setting-row"><label for="settings-volume">読み上げの音量</label><input id="settings-volume" type="range" min="0" max="1" step="0.05" value="${s.volume}" aria-label="読み上げの音量"></div><div class="setting-row"><label for="settings-continuous">次の単元も続けて聴く</label><input type="checkbox" id="settings-continuous" ${s.continuous?'checked':''}></div><div class="setting-row"><label for="settings-loop">同じ単元を繰り返す<small>繰り返しは連続再生より優先します</small></label><input type="checkbox" id="settings-loop" ${s.loop?'checked':''}></div><div class="setting-row"><label for="settings-sleep">スリープタイマー</label><select id="settings-sleep" class="setting-select"><option value="0">${speech.sleepDeadline?'現在設定中 · 解除する':'オフ'}</option>${[5,10,15,30,60].map(v=>`<option value="${v}">${v}分後に停止</option>`).join('')}</select></div><div class="setting-row"><span>本文の文字サイズ</span><div class="font-options">${[[1,'標準'],[1.125,'大'],[1.25,'特大']].map(([v,label])=>`<button data-action="font-size" data-size="${v}" aria-pressed="${s.font===v}">${label}</button>`).join('')}</div></div><div class="setting-row"><label for="settings-theme">画面の色</label><select id="settings-theme" class="setting-select"><option value="light" ${s.theme==='light'?'selected':''}>明るい紙</option><option value="dark" ${s.theme==='dark'?'selected':''}>夜の読書室</option></select></div><p class="settings-note">一時停止後は、その文の先頭から再開します。画面を閉じたり、別のアプリに移ったりすると、端末によって音声が止まることがあります。</p><div class="aux-audio-controls"><button class="text-link" data-action="test-voice">${icon('volume')}音声を試す</button><button class="text-link" data-action="aux-stop">音声を止める</button></div>`;
- $('#settings-dialog').showModal();
+ $('#settings-dialog').showModal();readingFollow.refresh();
 }
 function refreshDictionary(){if(activeView!=='dictionary'||!$('#dictionary-results'))return;const r=route();$('#dictionary-results').innerHTML=dictionaryResults(glossary,progress,r.query,r.filter,dictionaryLimit);$$('[data-action=filter]').forEach(b=>{const on=b.dataset.filter===r.filter;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));});}
 function searchWords(query,filter=route().filter){if(activeView!=='dictionary'||!$('#dictionary-results'))return;dictionaryLimit=60;const url=new URL(`${BASE}dictionary/`,location.origin);if(query.trim())url.searchParams.set('q',query.trim());if(filter!=='all')url.searchParams.set('law',filter);history.replaceState({},'',url);refreshDictionary();}
-function updateSetting(key,value){progress.settings[key]=value;save();applyAppearance();if(['voice','rate','volume'].includes(key))speech.configure(progress.settings);updatePlayer(speech.snapshot());}
+function updateSetting(key,value){progress.settings[key]=value;save();applyAppearance();if(['voice','rate','volume'].includes(key))speech.configure(progress.settings);updatePlayer(speech.snapshot());readingFollow.refresh();}
 function refreshQuiz(focusTarget){const q=$('.quiz');if(!current||!q)return;q.innerHTML=renderQuiz(current.lesson,glossary,progress);$(focusTarget,q)?.focus({preventScroll:true});}
 function handleQuiz(index){if(!current)return;const l=current.lesson;if(Object.hasOwn(progress.quiz,l.id)||!Number.isInteger(index)||index<0||index>=l.quiz.options.length)return;progress.quiz[l.id]=index===l.quiz.answer;touchDay();save();refreshQuiz('.quiz-result');}
 
@@ -149,7 +151,7 @@ document.addEventListener('click',async e=>{
   case 'complete':if(current){const id=current.lesson.id,was=progress.completed.includes(id);progress.completed=was?progress.completed.filter(x=>x!==id):[...progress.completed,id];if(!was)touchDay();save();updateCompletion();toast(was?'学習済みを解除しました。':'ひとつ、知識が増えました。学習を記録しました。');}break;
   case 'answer':handleQuiz(Number(btn.dataset.index));break;
   case 'quiz-reset':if(current){delete progress.quiz[current.lesson.id];save();refreshQuiz('#quiz-heading');}break;
-  case 'speak-word':if(word){speechLabel=word.term;speech.configure(progress.settings);speech.load([{block:'term',text:`${word.reading||word.term}。${spokenText(word.definition)}。${word.example?'たとえば。'+spokenText(word.example):''}`}],'term');speech.play();}break;
+  case 'speak-word':if(word){speechLabel=word.term;speech.configure(progress.settings);const blocks=[{block:'term',target:'word-title',text:word.reading||word.term},...readingParts(word.definition,'word-definition'),...(word.example?[{block:'term',target:'word-example-heading',text:'たとえば。'},...readingParts(word.example,'word-example')]:[])];speech.load(blocks.map(b=>({...b,text:spokenText(b.text)})),'term');speech.play();}break;
   case 'save-current-word':if(word)toggleWord(word.term);break;
   case 'save-word':toggleWord(btn.dataset.word);break;
   case 'filter':searchWords($('#word-query').value,btn.dataset.filter);break;
@@ -182,11 +184,14 @@ document.addEventListener('change',async e=>{
 for(const dialog of $$('.dialog')){
  dialog.addEventListener('click',e=>{if(e.target===dialog){const b=dialog.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dialog.close();}});
 }
-$('#word-dialog').addEventListener('close',()=>{restoreAudio();wordOrigin?.focus?.({preventScroll:true});});
-$('#settings-dialog').addEventListener('close',()=>restoreAudio());
+$('#word-dialog').addEventListener('close',()=>{restoreAudio();wordOrigin?.focus?.({preventScroll:true});readingFollow.refresh();});
+$('#settings-dialog').addEventListener('close',()=>{restoreAudio();readingFollow.refresh();});
 matchMedia('(min-width: 761px)').addEventListener('change',syncContents);
 window.addEventListener('popstate',()=>renderRoute({focus:false}));
 window.addEventListener('pagehide',()=>speech.stop());
+window.addEventListener('resize',()=>readingFollow.refresh(),{passive:true});
+window.visualViewport?.addEventListener('resize',()=>readingFollow.refresh(),{passive:true});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)readingFollow.refresh();});
 window.addEventListener('online',()=>{$('#offline-label').hidden=true;});
 window.addEventListener('offline',()=>{$('#offline-label').hidden=false;});
 window.addEventListener('storage',e=>{if(e.key===STORAGE&&catalog){try{progress=sanitizeProgress(JSON.parse(e.newValue),catalog.laws.flatMap(l=>l.lessons.map(x=>x.id)));applyAppearance();toast('別のタブの学習記録を反映しました。');}catch{}}});
