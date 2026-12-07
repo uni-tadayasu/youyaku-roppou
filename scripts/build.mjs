@@ -2,26 +2,27 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {LAW_IDS,emptyProgress,esc,icon,studyMinutes} from '../core.js';
+import {attachAudio} from './audio-content.mjs';
+import {loadContent} from './load-content.mjs';
+import {emptyProgress,esc,icon,studyMinutes} from '../core.js';
 import {header,footer,renderHome,renderReader,renderDictionary,renderReview,renderAbout,lessonUrl} from '../render.js';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const dist=path.join(root,'dist');
 const BASE='/youyaku-roppou/';
 const ORIGIN='https://uni-tadayasu.github.io';
-const laws=await Promise.all(LAW_IDS.map(id=>fs.readFile(path.join(root,'content',`${id}.json`),'utf8').then(JSON.parse)));
-let common=[];
-for(const f of (await fs.readdir(path.join(root,'content'))).filter(f=>/^common(?:-[a-z0-9]+)?\.json$/.test(f)).sort())common.push(...JSON.parse(await fs.readFile(path.join(root,'content',f),'utf8')));
-const glossaryMap=new Map();
-for(const law of laws){for(const t of law.terms){const old=glossaryMap.get(t.term);if(old){if(!old.contexts)old.contexts={[old.laws[0]]:{reading:old.reading,definition:old.definition,example:old.example}};old.contexts[law.id]={reading:t.reading,definition:t.definition,example:t.example};old.laws.push(law.id);old.aliases=[...new Set([...(old.aliases||[]),...(t.aliases||[])])];}else glossaryMap.set(t.term,{...t,laws:[law.id]});}}
-for(const t of common)if(!glossaryMap.has(t.term))glossaryMap.set(t.term,{...t,laws:[]});
-const glossary=[...glossaryMap.values()].sort((a,b)=>a.reading.localeCompare(b.reading,'ja')||a.term.localeCompare(b.term,'ja'));
-const catalog={version:1,reviewedAt:'2026-12-06',lessonCount:laws.reduce((n,l)=>n+l.lessons.length,0),termCount:glossary.length,laws:laws.map(l=>({id:l.id,name:l.name,subtitle:l.subtitle,intro:l.intro,sourceUrl:l.sourceUrl,sources:l.sources,reviewedAt:l.reviewedAt,lessons:l.lessons.map(t=>({id:t.id,title:t.title,category:t.category,article:t.article,takeaway:t.takeaway,minutes:studyMinutes(t),terms:t.terms}))}))};
-const sources=await Promise.all(['core.js','render.js','speech.js','reading-follow.js','app.js','styles.css'].map(f=>fs.readFile(path.join(root,f),'utf8')));
-const version=createHash('sha256').update(sources.join('')).update(JSON.stringify(laws)).update(JSON.stringify(common)).digest('hex').slice(0,12);
+const {laws,common,glossary}=await loadContent(root);
+const audioManifest=JSON.parse(await fs.readFile(path.join(root,'content/audio/manifest.json'),'utf8'));
+const audio=attachAudio(laws,glossary,audioManifest);
+const catalog={audioPreview:audio.preview,version:1,reviewedAt:'2026-12-06',lessonCount:laws.reduce((n,l)=>n+l.lessons.length,0),termCount:glossary.length,laws:laws.map(l=>({id:l.id,name:l.name,subtitle:l.subtitle,intro:l.intro,sourceUrl:l.sourceUrl,sources:l.sources,reviewedAt:l.reviewedAt,lessons:l.lessons.map(t=>({id:t.id,title:t.title,category:t.category,article:t.article,takeaway:t.takeaway,minutes:studyMinutes(t),terms:t.terms}))}))};
+const sources=await Promise.all(['core.js','render.js','speech.js','media-speech.js','reading-follow.js','app.js','styles.css'].map(f=>fs.readFile(path.join(root,f),'utf8')));
+const version=createHash('sha256').update(sources.join('')).update(JSON.stringify(laws)).update(JSON.stringify(common)).update(JSON.stringify(audioManifest)).digest('hex').slice(0,12);
 await fs.rm(dist,{recursive:true,force:true});await fs.mkdir(path.join(dist,'data'),{recursive:true});await fs.mkdir(path.join(dist,'assets'),{recursive:true});
 for(const name of await fs.readdir(path.join(root,'assets'))){if(/\.(?:svg|png|jpe?g|ico|webp|avif|woff2)$/i.test(name))await fs.copyFile(path.join(root,'assets',name),path.join(dist,'assets',name));}
-for(const [i,name] of ['core.js','render.js','speech.js','reading-follow.js','app.js','styles.css'].entries()){
+await fs.mkdir(path.join(dist,'assets/audio'),{recursive:true});
+for(const file of audio.files)await fs.copyFile(path.join(root,file),path.join(dist,file));
+await fs.copyFile(path.join(root,'assets/audio/LICENSE.txt'),path.join(dist,'assets/audio/LICENSE.txt'));
+for(const [i,name] of ['core.js','render.js','speech.js','media-speech.js','reading-follow.js','app.js','styles.css'].entries()){
  let body=sources[i];
  if(name.endsWith('.js'))body=body.replace(/from '(\.\/[^']+\.js)'/g,`from '$1?v=${version}'`);
  else body=body.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\s*([{}:;,])\s*/g,'$1').replace(/\s+/g,' ');
@@ -44,8 +45,8 @@ async function page(url,opts){const file=url===BASE?'index.html':url.slice(BASE.
 const p=emptyProgress();
 await page(BASE,{title:'要約六法',content:renderHome(catalog,p,BASE),schema:{'@type':'WebApplication',name:'要約六法',url:`${ORIGIN}${BASE}`,applicationCategory:'EducationalApplication',operatingSystem:'Web browser',isAccessibleForFree:true,inLanguage:'ja',offers:{'@type':'Offer',price:'0',priceCurrency:'JPY'}}});
 for(const law of laws){
- await page(`${BASE}learn/${law.id}/`,{title:`${law.name}の要約・解説`,view:'reader',desc:law.intro,content:renderReader(law,law.lessons[0],glossary,p,BASE)});
- for(const lesson of law.lessons){await page(lessonUrl(BASE,law.id,lesson.id),{title:`${lesson.title}｜${law.name}`,view:'reader',desc:lesson.takeaway,content:renderReader(law,lesson,glossary,p,BASE),schema:{'@type':'LearningResource',name:lesson.title,description:lesson.takeaway,inLanguage:'ja',learningResourceType:'要約・解説・確認問題',educationalLevel:'入門',isAccessibleForFree:true,dateModified:'2026-12-06',publisher:{'@type':'Organization',name:'KASAI SOLUTIONS'},citation:lesson.sourceUrl||law.sourceUrl}});}
+ await page(`${BASE}learn/${law.id}/`,{title:`${law.name}の要約・解説`,view:'reader',desc:law.intro,content:renderReader(law,law.lessons[0],glossary,p,BASE,false)});
+ for(const lesson of law.lessons){await page(lessonUrl(BASE,law.id,lesson.id),{title:`${lesson.title}｜${law.name}`,view:'reader',desc:lesson.takeaway,content:renderReader(law,lesson,glossary,p,BASE,false),schema:{'@type':'LearningResource',name:lesson.title,description:lesson.takeaway,inLanguage:'ja',learningResourceType:'要約・解説・確認問題',educationalLevel:'入門',isAccessibleForFree:true,dateModified:'2026-12-06',publisher:{'@type':'Organization',name:'KASAI SOLUTIONS'},citation:lesson.sourceUrl||law.sourceUrl}});}
 }
 await page(`${BASE}dictionary/`,{title:'法律用語辞典',view:'dictionary',desc:'法律用語をやさしく解説。意味、読み方、使い方をその場で確認し、音声で覚えられる用語辞典です。',content:renderDictionary(catalog,glossary,p,BASE)});
 await page(`${BASE}review/`,{title:'マイノート',view:'review',robots:'noindex,follow',content:renderReview(catalog,p,glossary,BASE)});
@@ -55,12 +56,12 @@ await fs.writeFile(path.join(dist,'manifest.webmanifest'),JSON.stringify({id:BAS
 await fs.writeFile(path.join(dist,'robots.txt'),`User-agent: *\nAllow: /\nSitemap: ${ORIGIN}${BASE}sitemap.xml\n`);
 await fs.writeFile(path.join(dist,'sitemap.xml'),`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.filter(u=>!u.includes('/review/')).map(url=>`<url><loc>${ORIGIN}${url}</loc><lastmod>2026-12-06</lastmod></url>`).join('')}</urlset>`);
 await fs.writeFile(path.join(dist,'.nojekyll'),'');
-const precache=[BASE,`${BASE}data/catalog.json`,`${BASE}assets/styles.css?v=${version}`,...['app','core','render','speech','reading-follow'].map(n=>`${BASE}assets/${n}.js?v=${version}`),`${BASE}assets/mark.svg`,`${BASE}assets/icon-192.png`,`${BASE}assets/icon-512.png`,`${BASE}manifest.webmanifest`];
+const precache=[BASE,`${BASE}data/catalog.json?v=${version}`,`${BASE}assets/styles.css?v=${version}`,...['app','core','render','speech','media-speech','reading-follow'].map(n=>`${BASE}assets/${n}.js?v=${version}`),`${BASE}assets/mark.svg`,`${BASE}assets/icon-192.png`,`${BASE}assets/icon-512.png`,`${BASE}manifest.webmanifest`];
 await fs.writeFile(path.join(dist,'sw.js'),`const CACHE='youyaku-roppou-${version}';const BASE=${JSON.stringify(BASE)};const CORE=${JSON.stringify(precache)};
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('youyaku-roppou-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
-self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==self.location.origin||!u.pathname.startsWith(BASE))return;e.respondWith(fetch(e.request).then(async r=>{if(r.ok){const c=await caches.open(CACHE);await c.put(e.request,r.clone());}return r;}).catch(async()=>{const exact=await caches.match(e.request);if(exact)return exact;if(e.request.mode==='navigate')return (await caches.match(BASE))||new Response('オフラインです。通信を確認してください。',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});return new Response('',{status:503});}));});
+self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==self.location.origin||!u.pathname.startsWith(BASE)||u.pathname.endsWith('.m4a'))return;e.respondWith(fetch(e.request).then(async r=>{if(r.ok){const c=await caches.open(CACHE);await c.put(e.request,r.clone());}return r;}).catch(async()=>{const exact=await caches.match(e.request);if(exact)return exact;if(e.request.mode==='navigate')return (await caches.match(BASE))||new Response('オフラインです。通信を確認してください。',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});return new Response('',{status:503});}));});
 self.addEventListener('message',e=>{if(e.data?.type!=='CACHE_URLS'||!Array.isArray(e.data.urls))return;const urls=e.data.urls.filter(p=>typeof p==='string'&&p.startsWith(BASE)&&!p.includes('..')).slice(0,10);e.waitUntil(caches.open(CACHE).then(c=>Promise.allSettled(urls.map(u=>c.add(u)))));});
 `);
-await fs.writeFile(path.join(dist,'build-info.json'),JSON.stringify({version,lessons:catalog.lessonCount,terms:catalog.termCount,pages:entries.length,editorialDate:'2026-12-06'}));
+await fs.writeFile(path.join(dist,'build-info.json'),JSON.stringify({version,lessons:catalog.lessonCount,terms:catalog.termCount,pages:entries.length,editorialDate:'2026-12-06',audioFiles:audio.files.length,audioCues:audio.cues}));
 console.log(JSON.stringify({version,lessons:catalog.lessonCount,terms:catalog.termCount,pages:entries.length,output:dist},null,2));

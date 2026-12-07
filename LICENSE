@@ -8,3 +8,9 @@ of the repository alone. Permission may be obtained from KASAI SOLUTIONS.
 Japanese statutes, public legal materials, and linked third-party materials
 retain their respective legal status and applicable terms. This notice does
 not claim exclusive rights over statutes, legal rules, or public-domain works.
+
+The generated narration files under assets/audio/*.m4a are an exception:
+they are distributed under Creative Commons Attribution 3.0 Unported
+(CC BY 3.0). Their voice-model attribution and modification notice are in
+assets/audio/LICENSE.txt. The all-rights-reserved notice above does not
+restrict the permissions granted for those audio files.

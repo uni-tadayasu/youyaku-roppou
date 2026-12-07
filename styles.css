@@ -30,3 +30,6 @@
 
 /* Keep the current phrase visible without moving keyboard focus. */
 .speech-phrase{border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}.is-current-reading{background:color-mix(in srgb,var(--gold) 25%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--gold) 25%,transparent);border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}.speech-follow-hint{font-size:12px;color:var(--muted);margin:-8px 0 22px}.word-example>.speech-phrase{display:inline;font:inherit;color:inherit;margin:0}
+
+.voice-setting{display:block}.voice-setting select{display:block;width:100%;max-width:100%;margin-top:10px}
+[data-action="play"]:disabled{opacity:.55;cursor:wait}

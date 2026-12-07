@@ -1,0 +1,25 @@
+要約六法 — 収録音声 / Narration audio
+
+HTS Voice “Mei” / MMDAgent Project Team
+Copyright (c) 2009-2013 Nagoya Institute of Technology,
+Department of Computer Science
+
+Voice model source:
+https://github.com/tsukumijima/pyopenjtalk-plus/tree/master/pyopenjtalk/htsvoice
+Original licensing notice (including generated voice waveforms):
+https://mmdagent.wordpress.com/2013/12/13/license-terms-of-for-the-all-files-other-than-the-3-d-model-mei/
+
+The .m4a narration files in this directory are distributed under
+Creative Commons Attribution 3.0 Unported (CC BY 3.0):
+https://creativecommons.org/licenses/by/3.0/
+Full legal code: https://creativecommons.org/licenses/by/3.0/legalcode
+
+Speech synthesis, original narration text, silence editing, normalization,
+segmentation, resampling and AAC encoding: KASAI SOLUTIONS (2026).
+These audio files were generated from the Mei voice model with Open JTalk
+via pyopenjtalk-plus, then edited and encoded with FFmpeg. The voice model
+and synthesis engine are not downloaded by visitors or redistributed here.
+
+This credit does not imply endorsement by the original developers.
+The application code, page design and non-audio original assets retain
+the separate rights notice in the repository LICENSE.
